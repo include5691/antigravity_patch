@@ -56,13 +56,42 @@ def test_run_uses_saved_proxy(tmp_path, monkeypatch):
     assert config.stat().st_mode & 0o777 == 0o600
 
 
-def test_run_without_proxy_fails(tmp_path, monkeypatch):
+def test_run_without_proxy_runs_direct(tmp_path, monkeypatch):
     binary = make_binary(tmp_path)
     monkeypatch.setattr(cli, "CONFIG", tmp_path / "missing.json")
+    monkeypatch.delenv("HTTPS_PROXY", raising=False)
+    monkeypatch.delenv("https_proxy", raising=False)
+    captured = capture_exec(monkeypatch)
 
-    code = cli.main(["run", "--binary", str(binary)])
+    with pytest.raises(SystemExit):
+        cli.main(["run", "--binary", str(binary), "--", "-p", "hi"])
 
-    assert code == 1
+    assert "AG_LS_PROXY" not in captured["env"]
+    assert captured["args"] == [str(binary), "-p", "hi"]
+
+
+def test_run_reuses_environment_proxy(tmp_path, monkeypatch):
+    binary = make_binary(tmp_path)
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "missing.json")
+    monkeypatch.setenv("HTTPS_PROXY", "http://1.2.3.4:3128")
+    captured = capture_exec(monkeypatch)
+
+    with pytest.raises(SystemExit):
+        cli.main(["run", "--binary", str(binary)])
+
+    assert captured["env"]["AG_LS_PROXY"] == "http://1.2.3.4:3128"
+
+
+def test_run_ignores_non_http_environment_proxy(tmp_path, monkeypatch):
+    binary = make_binary(tmp_path)
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "missing.json")
+    monkeypatch.setenv("HTTPS_PROXY", "socks5://1.2.3.4:1080")
+    captured = capture_exec(monkeypatch)
+
+    with pytest.raises(SystemExit):
+        cli.main(["run", "--binary", str(binary)])
+
+    assert "AG_LS_PROXY" not in captured["env"]
 
 
 def test_patch_saves_proxy(tmp_path, monkeypatch, capsys):
@@ -87,7 +116,7 @@ def test_status_reports_patch_state(tmp_path, monkeypatch, capsys):
     assert code == 0
     output = capsys.readouterr().out
     assert "patch:      applied" in output
-    assert "not configured" in output
+    assert "runs direct" in output
 
 
 def test_revert_restores_binary(tmp_path, capsys):

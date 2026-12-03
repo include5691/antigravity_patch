@@ -1,7 +1,8 @@
 # agproxy
 
-A small fix for Google Antigravity in unsupported regions. It takes one input: an
-HTTP proxy. No daemon, no DNS rules, no VPN.
+A small fix for Google Antigravity in unsupported regions. The patch is the fix;
+an HTTP proxy is optional and only needed when your network exits from a blocked
+region. No daemon, no DNS rules, no VPN.
 
 Python 3.11+, standard library only.
 
@@ -31,8 +32,9 @@ size stay intact. `revert` restores the file byte for byte.
 | `ineligible` (every occurrence) | `inexigible` | the client no longer finds the field it gates on, so the account is treated as eligible |
 | `https_proxy` (one occurrence) | `AG_LS_PROXY` | the client reads its proxy from a private variable instead of the system one, so only Antigravity traffic is redirected |
 
-Then `agproxy run` starts the client with `AG_LS_PROXY=<your proxy>` and
-`NO_PROXY=localhost,127.0.0.1`. Only the gate hosts go through the proxy:
+Then When a proxy is set, `agproxy run` starts the client with `AG_LS_PROXY=<your
+proxy>` and `NO_PROXY=localhost,127.0.0.1`. Only the gate hosts go through the
+proxy:
 
 - `cloudcode-pa.googleapis.com`
 - `daily-cloudcode-pa.googleapis.com`
@@ -52,24 +54,45 @@ python3 -m venv .venv
 
 The `agproxy` command then lives in `.venv/bin/`.
 
+## Do you need a proxy?
+
+Usually no. The eligibility gate is account-side and the patch removes it. The
+region 400 depends on where your traffic leaves, so try without a proxy first:
+
+```bash
+agproxy patch
+agproxy run -- -p "hello"
+```
+
+- An answer means you are done. The proxy would only add a hop.
+- `400 ... User location is not supported` means the exit IP is blocked. Then
+  give the tool a proxy in a supported region.
+
+```
+exit IP in an allowed region   ->  patch only
+exit IP in a blocked region    ->  patch + http proxy
+```
+
 ## Usage
 
 ```bash
-# check that the proxy accepts a tunnel to Google
-agproxy check --proxy http://user:pass@host:8080
-
-# patch the binary and remember the proxy
-agproxy patch --proxy http://user:pass@host:8080
-
-# run Antigravity through it
+# patch only
+agproxy patch
 agproxy run -- -p "hello"
 
-# state
+# patch and route the gate hosts through a proxy
+agproxy check --proxy http://user:pass@host:8080
+agproxy patch --proxy http://user:pass@host:8080
+agproxy run -- -p "hello"
+
+# what is in effect
 agproxy status
 ```
 
 `agproxy run` patches automatically if the binary is not patched yet, so
-`patch` is optional.
+`patch` is optional. Without `--proxy` and without a saved proxy it reuses
+`HTTPS_PROXY` when that is an `http://` proxy, and otherwise runs the client
+untouched.
 
 Only `http://` proxies are accepted. `socks5://`, `https://` and bare
 `host:port` without a port are rejected with an error. Credentials may be
@@ -85,8 +108,9 @@ function agy --description 'Run Antigravity through the HTTP proxy'
 end
 ```
 
-The proxy is read from `~/.config/agproxy/config.json` (mode 0600) written by
-`agproxy patch --proxy …`.
+The proxy, if you set one, is read from `~/.config/agproxy/config.json` (mode
+0600) written by `agproxy patch --proxy …`. Without one, the wrapper still
+works: `agproxy run` just starts the patched client.
 
 ## Verify
 

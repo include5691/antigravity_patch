@@ -51,7 +51,9 @@ def build_parser() -> argparse.ArgumentParser:
     check = sub.add_parser("check", help="ask the proxy for a CONNECT tunnel to Google")
     check.add_argument("--proxy")
 
-    run = sub.add_parser("run", help="patch if needed and run Antigravity through the proxy")
+    run = sub.add_parser(
+        "run", help="patch if needed and run Antigravity, optionally via the proxy"
+    )
     run.add_argument("--binary")
     run.add_argument("--proxy")
     run.add_argument("args", nargs=argparse.REMAINDER)
@@ -116,7 +118,7 @@ def command_status(args: argparse.Namespace) -> int:
 
     raw = load_proxy()
     if raw is None:
-        print("proxy:      not configured")
+        print("proxy:      not set (runs direct)")
         return 0
     parsed = proxy_module.parse(raw)
     print(f"proxy:      {parsed.display}")
@@ -139,6 +141,20 @@ def command_check(args: argparse.Namespace) -> int:
     return 0 if status == 200 else 1
 
 
+def resolve_proxy(explicit: str | None) -> proxy_module.Proxy | None:
+    saved = load_proxy()
+    if explicit or saved:
+        return proxy_module.parse(explicit or saved)
+
+    inherited = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
+    if not inherited:
+        return None
+    try:
+        return proxy_module.parse(inherited)
+    except proxy_module.ProxyError:
+        return None
+
+
 def command_run(args: argparse.Namespace) -> int:
     path = patcher.resolve_binary(args.binary)
     counts = patcher.scan(path)
@@ -146,20 +162,18 @@ def command_run(args: argparse.Namespace) -> int:
         counts = patcher.apply(path).counts
         print(f"patched: {path}", file=sys.stderr)
 
-    raw = args.proxy or load_proxy()
-    if raw is None:
-        raise proxy_module.ProxyError("pass --proxy or run patch --proxy first")
-    parsed = proxy_module.parse(raw)
+    parsed = resolve_proxy(args.proxy)
 
     extra = args.args
     if extra and extra[0] == "--":
         extra = extra[1:]
 
     environment = os.environ.copy()
-    environment.update(proxy_module.env(parsed))
-    if counts.proxy_new == 0:
-        environment["HTTPS_PROXY"] = parsed.url
-        environment["https_proxy"] = parsed.url
+    if parsed is not None:
+        environment.update(proxy_module.env(parsed))
+        if counts.proxy_new == 0:
+            environment["HTTPS_PROXY"] = parsed.url
+            environment["https_proxy"] = parsed.url
 
     os.execvpe(str(path), [str(path), *extra], environment)
     return 0
