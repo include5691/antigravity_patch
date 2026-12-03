@@ -62,14 +62,6 @@ python3 -m venv .venv
 `/opt/antigravity` и `/usr/share/antigravity`. Если клиент лежит в другом месте
 или вариантов несколько, укажите `--binary PATH`.
 
-### Обёртка для fish
-
-```fish
-function agy --description 'Antigravity без проверки eligibility'
-    ~/Documents/antigravity_patch/.venv/bin/agproxy run -- $argv
-end
-```
-
 ## Проверка
 
 ```bash
@@ -168,14 +160,6 @@ environment unchanged, so it behaves exactly like `agy`.
 The binary is found in `~/.local/bin`, `/usr/local/bin`, `/usr/bin`,
 `/opt/antigravity` and `/usr/share/antigravity`. Use `--binary PATH` if the
 client lives elsewhere or the choice is ambiguous.
-
-### Fish wrapper
-
-```fish
-function agy --description 'Antigravity without the eligibility gate'
-    ~/Documents/antigravity_patch/.venv/bin/agproxy run -- $argv
-end
-```
 
 ## Verify
 
