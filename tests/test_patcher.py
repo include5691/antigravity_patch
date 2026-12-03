@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 from pathlib import Path
 
 import pytest
@@ -67,6 +68,24 @@ def test_revert_also_undoes_a_foreign_proxy_rename(tmp_path):
     patcher.revert(path)
 
     assert path.read_bytes().endswith(b"ineligible https_proxy" + b"\x00" * 32)
+
+
+def test_patch_swaps_in_a_copy_when_the_binary_is_running(tmp_path, monkeypatch):
+    path = make_binary(tmp_path)
+    real = patcher._rewrite_in_place
+
+    def busy(target, edits):
+        if target == path:
+            raise OSError(errno.ETXTBSY, "Text file busy")
+        return real(target, edits)
+
+    monkeypatch.setattr(patcher, "_rewrite_in_place", busy)
+
+    report = patcher.apply(path)
+
+    assert report.changed
+    assert patcher.scan(path).patched
+    assert not list(tmp_path.glob(".*agproxy"))
 
 
 def test_patch_rejects_unknown_build(tmp_path):

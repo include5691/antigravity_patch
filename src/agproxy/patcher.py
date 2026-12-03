@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import mmap
 import os
 import shutil
@@ -108,6 +109,17 @@ def _check_magic(data: bytes, path: Path) -> None:
 def _rewrite(
     path: Path, edits: list[tuple[bytes, bytes]]
 ) -> tuple[int, list[tuple[bytes, bytes, int]]]:
+    try:
+        return _rewrite_in_place(path, edits)
+    except OSError as error:
+        if error.errno != errno.ETXTBSY:
+            raise
+    return _rewrite_via_copy(path, edits)
+
+
+def _rewrite_in_place(
+    path: Path, edits: list[tuple[bytes, bytes]]
+) -> tuple[int, list[tuple[bytes, bytes, int]]]:
     applied: list[tuple[bytes, bytes, int]] = []
     with open(path, "r+b") as handle:
         size = os.fstat(handle.fileno()).st_size
@@ -121,6 +133,19 @@ def _rewrite(
             raise PatchError("file size changed; restore the binary before running Antigravity")
         handle.flush()
         os.fsync(handle.fileno())
+    return size, applied
+
+
+def _rewrite_via_copy(
+    path: Path, edits: list[tuple[bytes, bytes]]
+) -> tuple[int, list[tuple[bytes, bytes, int]]]:
+    staged = path.with_name(f".{path.name}.agproxy")
+    shutil.copy2(path, staged)
+    try:
+        size, applied = _rewrite_in_place(staged, edits)
+        os.replace(staged, path)
+    finally:
+        staged.unlink(missing_ok=True)
     return size, applied
 
 
