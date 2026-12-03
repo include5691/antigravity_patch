@@ -18,13 +18,13 @@ def make_binary(tmp_path, body: bytes = BODY, magic: bytes = b"\x7fELF") -> Path
 def test_scan_counts_markers(tmp_path):
     counts = patcher.scan(make_binary(tmp_path))
 
-    assert counts.eligible == 2
-    assert counts.proxy_old == 1
-    assert counts.proxy_new == 0
+    assert counts.gate == 2
+    assert counts.gate_patched == 0
+    assert counts.env_proxy_var == 1
     assert not counts.patched
 
 
-def test_patch_keeps_size_and_rewrites_markers(tmp_path):
+def test_patch_keeps_size_and_leaves_proxy_variable_alone(tmp_path):
     path = make_binary(tmp_path)
     before = path.read_bytes()
 
@@ -35,8 +35,9 @@ def test_patch_keeps_size_and_rewrites_markers(tmp_path):
     assert len(after) == len(before)
     assert after.count(b"ineligible") == 0
     assert after.count(b"inexigible") == 2
-    assert after.count(b"AG_LS_PROXY") == 1
     assert b"inexigibleTiers" in after
+    assert after.count(b"https_proxy") == 1
+    assert after.count(b"AG_LS_PROXY") == 0
     assert patcher.scan(path).patched
 
 
@@ -58,6 +59,14 @@ def test_revert_restores_original_bytes(tmp_path):
     patcher.revert(path)
 
     assert path.read_bytes() == before
+
+
+def test_revert_also_undoes_a_foreign_proxy_rename(tmp_path):
+    path = make_binary(tmp_path, body=b"inexigible AG_LS_PROXY")
+
+    patcher.revert(path)
+
+    assert path.read_bytes().endswith(b"ineligible https_proxy" + b"\x00" * 32)
 
 
 def test_patch_rejects_unknown_build(tmp_path):

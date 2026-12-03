@@ -6,7 +6,7 @@ import pytest
 
 from agproxy import cli, patcher
 
-BODY = b"ineligible https_proxy"
+BODY = b"ineligible"
 
 
 def make_binary(tmp_path):
@@ -28,95 +28,62 @@ def capture_exec(monkeypatch):
     return captured
 
 
-def test_run_patches_and_passes_private_variable(tmp_path, monkeypatch):
+def test_run_patches_and_forwards_arguments(tmp_path, monkeypatch):
     binary = make_binary(tmp_path)
     captured = capture_exec(monkeypatch)
 
     with pytest.raises(SystemExit):
-        cli.main(
-            ["run", "--binary", str(binary), "--proxy", "http://u:p@1.2.3.4:8080", "--", "-p", "hi"]
-        )
+        cli.main(["run", "--binary", str(binary), "--", "-p", "hi"])
 
     assert patcher.scan(binary).patched
-    assert captured["env"]["AG_LS_PROXY"] == "http://u:p@1.2.3.4:8080"
     assert captured["args"] == [str(binary), "-p", "hi"]
-
-
-def test_run_uses_saved_proxy(tmp_path, monkeypatch):
-    binary = make_binary(tmp_path)
-    config = tmp_path / "config.json"
-    monkeypatch.setattr(cli, "CONFIG", config)
-    cli.save_proxy("http://1.2.3.4:3128")
-    captured = capture_exec(monkeypatch)
-
-    with pytest.raises(SystemExit):
-        cli.main(["run", "--binary", str(binary), "--", "-p", "hi"])
-
-    assert captured["env"]["AG_LS_PROXY"] == "http://1.2.3.4:3128"
-    assert config.stat().st_mode & 0o777 == 0o600
-
-
-def test_run_without_proxy_runs_direct(tmp_path, monkeypatch):
-    binary = make_binary(tmp_path)
-    monkeypatch.setattr(cli, "CONFIG", tmp_path / "missing.json")
-    monkeypatch.delenv("HTTPS_PROXY", raising=False)
-    monkeypatch.delenv("https_proxy", raising=False)
-    captured = capture_exec(monkeypatch)
-
-    with pytest.raises(SystemExit):
-        cli.main(["run", "--binary", str(binary), "--", "-p", "hi"])
-
     assert "AG_LS_PROXY" not in captured["env"]
-    assert captured["args"] == [str(binary), "-p", "hi"]
 
 
-def test_run_reuses_environment_proxy(tmp_path, monkeypatch):
+def test_run_keeps_the_environment_untouched(tmp_path, monkeypatch):
     binary = make_binary(tmp_path)
-    monkeypatch.setattr(cli, "CONFIG", tmp_path / "missing.json")
-    monkeypatch.setenv("HTTPS_PROXY", "http://1.2.3.4:3128")
+    monkeypatch.setenv("HTTPS_PROXY", "http://user:pass@1.2.3.4:8080")
     captured = capture_exec(monkeypatch)
 
     with pytest.raises(SystemExit):
         cli.main(["run", "--binary", str(binary)])
 
-    assert captured["env"]["AG_LS_PROXY"] == "http://1.2.3.4:3128"
-
-
-def test_run_ignores_non_http_environment_proxy(tmp_path, monkeypatch):
-    binary = make_binary(tmp_path)
-    monkeypatch.setattr(cli, "CONFIG", tmp_path / "missing.json")
-    monkeypatch.setenv("HTTPS_PROXY", "socks5://1.2.3.4:1080")
-    captured = capture_exec(monkeypatch)
-
-    with pytest.raises(SystemExit):
-        cli.main(["run", "--binary", str(binary)])
-
+    assert captured["env"]["HTTPS_PROXY"] == "http://user:pass@1.2.3.4:8080"
     assert "AG_LS_PROXY" not in captured["env"]
 
 
-def test_patch_saves_proxy(tmp_path, monkeypatch, capsys):
+def test_patch_reports_state(tmp_path, capsys):
     binary = make_binary(tmp_path)
-    config = tmp_path / "config.json"
-    monkeypatch.setattr(cli, "CONFIG", config)
 
-    code = cli.main(["patch", "--binary", str(binary), "--proxy", "http://1.2.3.4:3128"])
+    code = cli.main(["patch", "--binary", str(binary)])
 
     assert code == 0
-    assert cli.load_proxy() == "http://1.2.3.4:3128"
-    assert "inexigible" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "ineligible -> inexigible" in output
+    assert "state:  patched" in output
 
 
-def test_status_reports_patch_state(tmp_path, monkeypatch, capsys):
+def test_patch_dry_run_changes_nothing(tmp_path, capsys):
     binary = make_binary(tmp_path)
-    monkeypatch.setattr(cli, "CONFIG", tmp_path / "missing.json")
+    before = binary.read_bytes()
+
+    code = cli.main(["patch", "--binary", str(binary), "--dry-run"])
+
+    assert code == 0
+    assert binary.read_bytes() == before
+    assert "edits:  ineligible x1" in capsys.readouterr().out
+
+
+def test_status_reports_patch_state(tmp_path, capsys):
+    binary = make_binary(tmp_path)
     patcher.apply(binary)
 
     code = cli.main(["status", "--binary", str(binary)])
 
     assert code == 0
     output = capsys.readouterr().out
-    assert "patch:      applied" in output
-    assert "runs direct" in output
+    assert "patch:   applied" in output
+    assert "inexigible=1" in output
 
 
 def test_revert_restores_binary(tmp_path, capsys):

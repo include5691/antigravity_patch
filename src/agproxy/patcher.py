@@ -6,8 +6,8 @@ import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 
-ELIGIBILITY = (b"ineligible", b"inexigible")
-PROXY_VAR = (b"https_proxy", b"AG_LS_PROXY")
+GATE = (b"ineligible", b"inexigible")
+LEGACY_PROXY_VAR = (b"AG_LS_PROXY", b"https_proxy")
 
 MAGICS = (b"\x7fELF", b"MZ", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
 
@@ -18,14 +18,14 @@ class PatchError(Exception):
 
 @dataclass
 class Counts:
-    eligible: int = 0
-    uneligible: int = 0
-    proxy_old: int = 0
-    proxy_new: int = 0
+    gate: int = 0
+    gate_patched: int = 0
+    legacy_proxy_var: int = 0
+    env_proxy_var: int = 0
 
     @property
     def patched(self) -> bool:
-        return self.eligible == 0 and self.uneligible > 0
+        return self.gate == 0 and self.gate_patched > 0
 
 
 @dataclass
@@ -79,10 +79,10 @@ def resolve_binary(explicit: str | None) -> Path:
 def scan(path: Path) -> Counts:
     data = path.read_bytes()
     return Counts(
-        eligible=data.count(ELIGIBILITY[0]),
-        uneligible=data.count(ELIGIBILITY[1]),
-        proxy_old=data.count(PROXY_VAR[0]),
-        proxy_new=data.count(PROXY_VAR[1]),
+        gate=data.count(GATE[0]),
+        gate_patched=data.count(GATE[1]),
+        legacy_proxy_var=data.count(LEGACY_PROXY_VAR[0]),
+        env_proxy_var=data.count(LEGACY_PROXY_VAR[1]),
     )
 
 
@@ -96,7 +96,7 @@ def _replace(buf: mmap.mmap, old: bytes, new: bytes) -> int:
         if index < 0:
             return count
         buf[index : index + len(old)] = new
-        start = index + len(old)
+        start = index + len(new)
         count += 1
 
 
@@ -105,65 +105,56 @@ def _check_magic(data: bytes, path: Path) -> None:
         raise PatchError(f"not a native binary: {path}")
 
 
-def apply(path: Path) -> Report:
-    counts = scan(path)
-    if counts.patched:
-        return Report(binary=path, size=path.stat().st_size, counts=counts, changed=False)
-    if counts.eligible == 0:
-        raise PatchError(
-            "eligibility marker not found; this build is not supported (the client may have changed)"
-        )
-
+def _rewrite(
+    path: Path, edits: list[tuple[bytes, bytes]]
+) -> tuple[int, list[tuple[bytes, bytes, int]]]:
+    applied: list[tuple[bytes, bytes, int]] = []
     with open(path, "r+b") as handle:
         size = os.fstat(handle.fileno()).st_size
         with mmap.mmap(handle.fileno(), 0) as buf:
             _check_magic(buf[:4], path)
-            eligibility = _replace(buf, *ELIGIBILITY)
-            proxy = _replace(buf, *PROXY_VAR)
+            for old, new in edits:
+                count = _replace(buf, old, new)
+                applied.append((old, new, count))
             buf.flush()
         if os.fstat(handle.fileno()).st_size != size:
             raise PatchError("file size changed; restore the binary before running Antigravity")
         handle.flush()
         os.fsync(handle.fileno())
+    return size, applied
+
+
+def apply(path: Path) -> Report:
+    counts = scan(path)
+    if counts.patched:
+        return Report(binary=path, size=path.stat().st_size, counts=counts, changed=False)
+    if counts.gate == 0:
+        raise PatchError(
+            "eligibility marker not found; this build is not supported (the client may have changed)"
+        )
+
+    size, edits = _rewrite(path, [GATE])
 
     after = scan(path)
-    if after.eligible != 0 or after.uneligible < eligibility:
+    if after.gate != 0 or after.gate_patched < edits[0][2]:
         raise PatchError("verification failed; restore the binary before running Antigravity")
 
-    return Report(
-        binary=path,
-        size=size,
-        counts=after,
-        changed=True,
-        edits=[(ELIGIBILITY[0], ELIGIBILITY[1], eligibility), (PROXY_VAR[0], PROXY_VAR[1], proxy)],
-    )
+    return Report(binary=path, size=size, counts=after, changed=True, edits=edits)
 
 
 def revert(path: Path) -> Report:
     counts = scan(path)
-    if counts.uneligible == 0:
+    if not counts.patched:
         return Report(binary=path, size=path.stat().st_size, counts=counts, changed=False)
 
-    with open(path, "r+b") as handle:
-        size = os.fstat(handle.fileno()).st_size
-        with mmap.mmap(handle.fileno(), 0) as buf:
-            _check_magic(buf[:4], path)
-            eligibility = _replace(buf, ELIGIBILITY[1], ELIGIBILITY[0])
-            proxy = _replace(buf, PROXY_VAR[1], PROXY_VAR[0])
-            buf.flush()
-        if os.fstat(handle.fileno()).st_size != size:
-            raise PatchError("file size changed while reverting")
-        handle.flush()
-        os.fsync(handle.fileno())
+    edits = [(GATE[1], GATE[0])]
+    if counts.legacy_proxy_var:
+        edits.append(LEGACY_PROXY_VAR)
+
+    size, applied = _rewrite(path, edits)
 
     after = scan(path)
-    if after.uneligible != 0:
+    if after.gate_patched != 0:
         raise PatchError("verification failed after revert")
 
-    return Report(
-        binary=path,
-        size=size,
-        counts=after,
-        changed=True,
-        edits=[(ELIGIBILITY[1], ELIGIBILITY[0], eligibility), (PROXY_VAR[1], PROXY_VAR[0], proxy)],
-    )
+    return Report(binary=path, size=size, counts=after, changed=True, edits=applied)

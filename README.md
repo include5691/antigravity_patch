@@ -1,47 +1,43 @@
 # agproxy
 
-A small fix for Google Antigravity in unsupported regions. The patch is the fix;
-an HTTP proxy is optional and only needed when your network exits from a blocked
-region. No daemon, no DNS rules, no VPN.
+Removes the Google Antigravity eligibility gate with one byte-level edit. It
+takes no input and does not touch your network: no proxy, no DNS, no service, no
+root.
 
 Python 3.11+, standard library only.
 
 ## What it fixes
 
-Antigravity blocks a Russian account in two independent places.
+Antigravity blocks an unsupported account in two independent places.
 
 1. **The eligibility gate.** On startup `agy` calls
    `daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist`. The answer
    carries an `ineligible` field and the client refuses to send any message:
    `Eligibility check failed: ... not currently available in your location`.
-   This is account-side: a proxy to Amsterdam alone does not change it.
+   This is account-side, so a proxy alone does not change it. `agproxy` fixes
+   this.
 2. **The region 400.** Model calls answer
    `400 FAILED_PRECONDITION: User location is not supported for the API use`
-   when the exit IP is in a blocked region.
-
-`agproxy` fixes both with two byte edits in the client binary plus one
-environment variable.
+   when the traffic exits from a blocked region. This is network-side; `agproxy`
+   does not touch it. If you hit it, route your traffic through an allowed
+   region by your own means.
 
 ## What it changes
 
-Both edits are same-length replacements, so offsets, relocations and the file
-size stay intact. `revert` restores the file byte for byte.
+The client gates on a protobuf field. Renaming that field to a word the client
+does not know makes it treat the account as eligible.
 
 | Bytes | Becomes | Why |
 |---|---|---|
-| `ineligible` (every occurrence) | `inexigible` | the client no longer finds the field it gates on, so the account is treated as eligible |
-| `https_proxy` (one occurrence) | `AG_LS_PROXY` | the client reads its proxy from a private variable instead of the system one, so only Antigravity traffic is redirected |
+| `ineligible` (every occurrence) | `inexigible` | the client no longer finds the field it gates on |
 
-Then When a proxy is set, `agproxy run` starts the client with `AG_LS_PROXY=<your
-proxy>` and `NO_PROXY=localhost,127.0.0.1`. Only the gate hosts go through the
-proxy:
+Same length, so offsets, relocations and the file size stay intact. 30 bytes are
+rewritten in a current `agy` build and nothing else, so `revert` restores the
+file byte for byte.
 
-- `cloudcode-pa.googleapis.com`
-- `daily-cloudcode-pa.googleapis.com`
-- `aicode.googleapis.com`
-
-Nothing else on the machine is touched: no system proxy, no certificates, no
-DNS, no services.
+An older tool (AI Unlocker) also renames `https_proxy` to `AG_LS_PROXY` so it can
+point the client at its own proxy. `agproxy` does not: `revert` undoes that
+rename too if it finds it.
 
 ## Install
 
@@ -52,65 +48,38 @@ python3 -m venv .venv
 .venv/bin/pip install -e .
 ```
 
-The `agproxy` command then lives in `.venv/bin/`.
-
-## Do you need a proxy?
-
-Usually no. The eligibility gate is account-side and the patch removes it. The
-region 400 depends on where your traffic leaves, so try without a proxy first:
-
-```bash
-agproxy patch
-agproxy run -- -p "hello"
-```
-
-- An answer means you are done. The proxy would only add a hop.
-- `400 ... User location is not supported` means the exit IP is blocked. Then
-  give the tool a proxy in a supported region.
-
-```
-exit IP in an allowed region   ->  patch only
-exit IP in a blocked region    ->  patch + http proxy
-```
-
 ## Usage
 
 ```bash
-# patch only
+# remove the gate
 agproxy patch
-agproxy run -- -p "hello"
 
-# patch and route the gate hosts through a proxy
-agproxy check --proxy http://user:pass@host:8080
-agproxy patch --proxy http://user:pass@host:8080
+# run Antigravity
 agproxy run -- -p "hello"
 
 # what is in effect
 agproxy status
+
+# restore the original binary
+agproxy revert
 ```
 
-`agproxy run` patches automatically if the binary is not patched yet, so
-`patch` is optional. Without `--proxy` and without a saved proxy it reuses
-`HTTPS_PROXY` when that is an `http://` proxy, and otherwise runs the client
-untouched.
+`agproxy run` patches automatically if needed and then starts the client with
+your environment unchanged, so it behaves exactly like `agy`.
 
-Only `http://` proxies are accepted. `socks5://`, `https://` and bare
-`host:port` without a port are rejected with an error. Credentials may be
-embedded as `http://user:pass@host:port`.
+The binary is found in `~/.local/bin`, `/usr/local/bin`, `/usr/bin`,
+`/opt/antigravity` and `/usr/share/antigravity`. Pass `--binary` when autodetection
+is ambiguous or the client lives elsewhere.
 
 ### Fish
 
 Replace the body of your `agy` wrapper with one line:
 
 ```fish
-function agy --description 'Run Antigravity through the HTTP proxy'
+function agy --description 'Run Antigravity with the eligibility gate removed'
     ~/Documents/antigravity-http-proxy/.venv/bin/agproxy run -- $argv
 end
 ```
-
-The proxy, if you set one, is read from `~/.config/agproxy/config.json` (mode
-0600) written by `agproxy patch --proxy …`. Without one, the wrapper still
-works: `agproxy run` just starts the patched client.
 
 ## Verify
 
@@ -119,12 +88,10 @@ agproxy status
 ```
 
 ```
-binary:     /home/you/.local/bin/agy
-size:       286528488
-patch:      applied
-markers:    ineligible=0 inexigible=30 https_proxy=0 AG_LS_PROXY=1
-proxy:      http://user:***@host:8080
-reachable:  yes (HTTP 200)
+binary:  /home/you/.local/bin/agy
+size:    286528488
+patch:   applied
+markers: ineligible=0 inexigible=30 AG_LS_PROXY=0 https_proxy=1
 ```
 
 ## Revert
@@ -133,19 +100,18 @@ reachable:  yes (HTTP 200)
 agproxy revert
 ```
 
-The client binary returns to its exact original bytes. Nothing else was
-modified, so nothing else needs undoing.
+The client binary returns to its exact original bytes.
 
 ## Limits
 
 - The CLI (`agy`) and the `language_server` binaries are patched. The desktop
-  app's JavaScript bundle is **not**: the IDE keeps its own eligibility screen.
+  app's JavaScript bundle is not, so the IDE keeps its own eligibility screen.
 - A client update replaces the binary and drops the patch. Run `agproxy patch`
   (or `agproxy run`) again.
-- Login and token refresh do not go through the proxy. Sign in before patching,
-  and avoid `/logout` while the fix is active.
 - The eligibility marker is a build detail. A build that no longer contains
   `ineligible` is reported as unsupported instead of being modified blindly.
+- A blocked exit still yields `400 User location is not supported`: this tool
+  fixes the account gate, not the network.
 
 ## Disclaimer
 
