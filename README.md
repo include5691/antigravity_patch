@@ -42,7 +42,7 @@ for it.
 ## Install
 
 ```bash
-git clone <this repo> antigravity_patch
+git clone git@github.com:include5691/antigravity_patch.git antigravity_patch
 cd antigravity_patch
 python3 -m venv .venv
 .venv/bin/pip install -e .
@@ -147,7 +147,7 @@ because it is not currently available in your location.
 ## Установка
 
 ```bash
-git clone <этот репозиторий> antigravity_patch
+git clone git@github.com:include5691/antigravity_patch.git antigravity_patch
 cd antigravity_patch
 python3 -m venv .venv
 .venv/bin/pip install -e .
