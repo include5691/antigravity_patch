@@ -77,7 +77,7 @@ Replace the body of your `agy` wrapper with one line:
 
 ```fish
 function agy --description 'Run Antigravity with the eligibility gate removed'
-    ~/Documents/agproxy/.venv/bin/agproxy run -- $argv
+    ~/Documents/antigravity_patch/.venv/bin/agproxy run -- $argv
 end
 ```
 
